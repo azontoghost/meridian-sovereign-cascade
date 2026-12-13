@@ -1,0 +1,9 @@
+{
+  "project": "meridian-sovereign-cascade",
+  "start_year": 2005,
+  "end_year": 2024,
+  "n_sovereigns": 40,
+  "evt_threshold_percentile": 90,
+  "horizon_years": 4,
+  "random_seed": 202602
+}

@@ -1,0 +1,40 @@
+# Dependencies & build artifacts
+node_modules/
+dist/
+*.local
+*.log
+
+# Manuscripts, internal docs, submission packets, generated outputs, and datasets
+/paper/
+/docs/
+/submission/
+/output/
+/data/
+/public/data/
+*private*
+*confidential*
+*secret*
+*.pdf
+*.tex
+*.bib
+*.docx
+*.doc
+*.pptx
+*.xlsx
+*.parquet
+*.dta
+.env*
+*.pem
+*.key
+/output/figures/*.png
+/output/figures/*.pdf
+
+# OS & tool caches
+__pycache__/
+*.pyc
+.pytest_cache/
+.Rhistory
+.RData
+.quarto/
+.quarto_appdata/
+.r_lib/

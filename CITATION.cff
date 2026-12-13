@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+message: "If you use this software or empirical pipeline, please cite it using the metadata below."
+title: "Meridian Sovereign Cascade: Compound Physical-Transition Climate Shocks and Sovereign Debt Stress"
+authors:
+  - family-names: Sarkodie
+    given-names: Samuel Asumadu
+    email: asumadusarkodiesamuel@yahoo.com
+    affiliation: Independent Researcher
+    orcid: "https://orcid.org/0000-0001-5035-5983"
+type: software
+license: MIT
+version: "1.0.0"
+date-released: "2026-12-12"
+keywords:
+  - sovereign debt
+  - compound climate risk
+  - extreme value theory
+  - network contagion
+  - local projections
