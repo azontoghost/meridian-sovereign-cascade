@@ -1,7 +1,8 @@
 {
   "title": "Meridian Sovereign Cascade: Compound Physical-Transition Climate Shocks and Sovereign Debt Stress",
   "upload_type": "software",
-  "description": "Polyglot Python, R, and Stata research toolkit modeling compound drought-hydro and fossil-transition shocks across 40 emerging and developed sovereigns using Generalized Pareto tail dependence, balance-sheet network contagion, and state-dependent local projections.",
+  "version": "2.0.0",
+  "description": "Reproducible Python, R, and Stata research pipeline and interactive workbench modeling compound SPEI-12 drought and global energy-transition shocks across 40 economies (1995-2024) using Generalized Pareto tail dependence, BIS Consolidated Banking Statistics common-creditor DebtRank contagion, state-dependent Driscoll-Kraay and ENSO/IOD IV local projections, a 32-specification multiverse, and NGFS/IMF climate-debt-relief counterfactuals.",
   "creators": [
     {
       "name": "Sarkodie, Samuel Asumadu",
@@ -12,10 +13,11 @@
   "license": "MIT",
   "keywords": [
     "sovereign debt",
-    "compound risk",
+    "compound climate risk",
     "extreme value theory",
     "balance-sheet contagion",
-    "climate finance"
+    "climate finance",
+    "ngfs scenarios"
   ],
   "access_right": "open"
 }

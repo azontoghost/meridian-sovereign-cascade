@@ -9,11 +9,12 @@ authors:
     orcid: "https://orcid.org/0000-0001-5035-5983"
 type: software
 license: MIT
-version: "1.0.0"
-date-released: "2026-12-12"
+version: "2.0.0"
+date-released: "2026-12-20"
 keywords:
   - sovereign debt
   - compound climate risk
   - extreme value theory
-  - network contagion
+  - bis balance-sheet contagion
   - local projections
+  - ngfs stress tests

@@ -38,3 +38,27 @@ __pycache__/
 .quarto/
 .quarto_appdata/
 .r_lib/
+
+# Chat, transcript, and AI-session artifacts
+.gemini/
+.antigravity/
+chats/
+chat_logs/
+chat-logs/
+transcripts/
+conversations/
+chat_history/
+chat-history/
+session_logs/
+session-logs/
+*transcript*
+*antigravity*
+*chat_log*
+*chat-log*
+*chat_history*
+*chat-history*
+*chat_export*
+*conversation_log*
+*session_log*
+*session_history*
+*.jsonl
