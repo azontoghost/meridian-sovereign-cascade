@@ -51,7 +51,7 @@ POLICY_REGIMES = [
     ("unmitigated", "Unmitigated Baseline"),
     ("imf_rst_buffer", "IMF RST (+2m Reserves)"),
     ("crdc_standstill", "CRDC Debt-Service Standstill"),
-    ("targeted_debt_relief", "Targeted 20% NPV Debt Relief + CRDC"),
+    ("targeted_debt_relief", "Targeted 20% Debt Relief + CRDC"),
 ]
 
 
@@ -230,24 +230,42 @@ def main() -> None:
     }
     (OUTPUT_DIR / "ngfs_counterfactuals.json").write_text(json.dumps(out_json, indent=2), encoding="utf-8")
 
-    # Clean LaTeX table
+    # Clean, page-width-adapted panel LaTeX table (Table 3)
+    panel_labels = ["Panel A", "Panel B", "Panel C", "Panel D"]
     tex_lines = [
         r"\begin{table}[htbp]",
         r"\centering",
+        r"\footnotesize",
+        r"\setlength{\tabcolsep}{4pt}",
         r"\caption{NGFS Phase V Counterfactual Stress Tests and Climate-Debt Relief Savings (EMDEs, 2025--2035)}",
         r"\label{tab:ngfs_counterfactuals}",
-        r"\begin{tabular}{llcccc}",
+        r"\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}lrrrr}",
         r"\toprule",
-        r"Scenario & Policy Regime & Peak Spread (bps) & Avoided Peak (bps) & Contagion (bps) & Savings (\$B / \% GDP) \\",
+        r"Policy Regime & Peak (bps) & Avoided (bps) & Contagion (bps) & Savings (\$B / \% GDP) \\",
         r"\midrule",
     ]
-    for row in summary_rows:
-        pol_tex = str(row["policy"]).replace("%", r"\%")
+    for p_idx, (sc_key, sc_obj) in enumerate(scenario_results.items()):
+        if p_idx > 0:
+            tex_lines.append(r"\addlinespace[4pt]")
         tex_lines.append(
-            f"{row['scenario']} & {pol_tex} & {row['peak_bps']:.1f} & {row['avoided_peak_bps']:.1f} & "
-            f"{row['contagion_bps']:.1f} & \\${row['savings_usd_bn']:.1f}B ({row['savings_pct_gdp']:.2f}\\%) \\\\"
+            f"\\multicolumn{{5}}{{l}}{{\\textit{{\\textbf{{{panel_labels[p_idx]}: {sc_obj['label']}}}}}}} \\\\"
         )
-    tex_lines.extend([r"\bottomrule", r"\end{tabular}", r"\end{table}"])
+        for pol_key, _ in POLICY_REGIMES:
+            reg = sc_obj["regimes"][pol_key]
+            pol_tex = str(reg["label"]).replace("%", r"\%")
+            tex_lines.append(
+                f"\\quad {pol_tex} & {reg['peak_emde_spread_bps']:.1f} & {reg['avoided_peak_bps']:.1f} & "
+                f"{reg['mean_emde_contagion_bps']:.1f} & \\${reg['fiscal_savings_usd_bn']:.1f}B ({reg['fiscal_savings_pct_gdp']:.2f}\\%) \\\\"
+            )
+    tex_lines.extend([
+        r"\bottomrule",
+        r"\end{tabular*}",
+        r"\vspace{4pt}",
+        r"\begin{minipage}{\textwidth}",
+        r"\footnotesize\textit{Notes:} Entries report mean outcomes across the 30 emerging and developing economies (EMDEs) over 2025--2035 under NGFS Phase V physical-drought and carbon-transition trajectories coupled with Stage~04 nonlinear local-projection elasticities and Stage~03 BIS DebtRank spillovers. Savings equal cumulative avoided debt-service costs assuming a 35\% annual sovereign rollover share. IMF RST adds +2~months of import-cover reserves; CRDC triggers a 2-year debt-service standstill above the 90th-percentile compound gate; Targeted Debt Relief applies a 20\% NPV stock haircut to EMDEs with debt $\ge 60\%$ of GDP or hydropower share $\ge 25\%$ alongside CRDC.",
+        r"\end{minipage}",
+        r"\end{table}",
+    ])
     (TAB_DIR / "tab_ngfs_counterfactuals.tex").write_text("\n".join(tex_lines) + "\n", encoding="utf-8")
     print(f"[Stage 04b] Wrote NGFS counterfactuals ({len(summary_rows)} scenario-policy cells) -> output/ngfs_counterfactuals.json")
 
