@@ -73,6 +73,9 @@ def test_nonlinear_lp_iv_and_multiverse_32() -> None:
 
     t1 = pd.read_csv(ROOT / "output" / "tables" / "stata_tier1_validation.csv")
     assert len(t1) == 5
+    m_val = json.loads((ROOT / "output" / "monthly_tier1_validation.json").read_text(encoding="utf-8"))
+    assert m_val["n_countries"] >= 10
+    assert len(m_val["horizons"]) == 6
 
     mv = pd.read_csv(ROOT / "output" / "tables" / "stata_multiverse_32.csv")
     assert len(mv) == 32
@@ -100,7 +103,7 @@ def test_artifacts_latex_timestamps_and_bundle_hygiene() -> None:
     assert not ts.endswith("+00:00Z")
     assert re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}", ts)
 
-    for tex_name in ("tab_sovereign_main.tex", "tab_lp_iv.tex", "tab_ngfs_counterfactuals.tex", "tab_creditor_losses.tex"):
+    for tex_name in ("tab_sovereign_main.tex", "tab_lp_iv.tex", "tab_ngfs_counterfactuals.tex", "tab_creditor_losses.tex", "tab_monthly_validation.tex"):
         tex_txt = (ROOT / "output" / "tables" / tex_name).read_text(encoding="utf-8")
         assert "($)" not in tex_txt
         assert "(^+" not in tex_txt
@@ -111,6 +114,8 @@ def test_artifacts_latex_timestamps_and_bundle_hygiene() -> None:
         "fig02_tail_copula_climatology",
         "fig03_nonlinear_iv_irf",
         "fig04_ngfs_counterfactuals",
+        "fig05_doom_loop_creditor_losses",
+        "fig06_regional_tier1_mechanism",
         "figS1_multiverse_32",
         "figS2_diagnostics_iv_validation",
     ]

@@ -399,6 +399,109 @@ def plot_figS2(r_sum: dict, iv_df: pd.DataFrame, sov_df: pd.DataFrame) -> None:
     save_fig(fig, "figS2_diagnostics_iv_validation")
 
 
+def plot_fig05(ngfs: dict) -> None:
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.6, 4.7), dpi=300)
+
+    # Panel a: Endogenous EMDE Debt-to-GDP Doom-Loop Trajectories (Delayed Transition)
+    regs = ngfs["scenarios"]["delayed_transition"]["regimes"]
+    styles = [
+        ("unmitigated", CRIMSON, "-", "Unmitigated Baseline"),
+        ("imf_rst_buffer", AMBER, "--", "IMF RST (+2m Reserves)"),
+        ("crdc_standstill", NAVY, "-.", "CRDC Standstill"),
+        ("targeted_debt_relief", TEAL, "-", "Targeted 20% Relief + CRDC"),
+    ]
+    for k, col, ls, lbl in styles:
+        tr = pd.DataFrame(regs[k]["trajectory"])
+        ax1.plot(tr["year"], tr["emde_mean_debt_pct"], color=col, linestyle=ls, linewidth=2.1, marker="o", markersize=3.3, label=lbl)
+    avoided_pp = regs["targeted_debt_relief"].get("avoided_debt_pp", 0.0)
+    ax1.grid(axis="y", color=GRID_C)
+    ax1.set_xlabel("Projection Year (NGFS Delayed Transition)")
+    ax1.set_ylabel("Mean EMDE Public Debt (% of GDP)")
+    ax1.legend(fontsize=8, frameon=True, facecolor="#ffffff", loc="center left")
+    ax1.set_title(f"a  Endogenous Climate–Debt Doom Loop (-{avoided_pp:.2f} pp Avoided)", fontweight="bold", loc="left", fontsize=10)
+
+    # Panel b: BIS Creditor-Bank Mark-to-Market Sovereign Losses ($B)
+    unmit_c = {c["creditor_iso2"]: c for c in regs["unmitigated"].get("top_creditor_losses", [])}
+    rel_c = {c["creditor_iso2"]: c for c in regs["targeted_debt_relief"].get("top_creditor_losses", [])}
+    top8 = sorted(unmit_c.values(), key=lambda x: x["mtm_loss_usd_bn"], reverse=False)[-8:]
+    y = np.arange(len(top8))
+    h = 0.36
+    u_vals = [c["mtm_loss_usd_bn"] for c in top8]
+    r_vals = [rel_c.get(c["creditor_iso2"], c)["mtm_loss_usd_bn"] for c in top8]
+    lbls = [f"{c['creditor_name']} ({c['creditor_iso2']})" for c in top8]
+    ax2.barh(y + h / 2, u_vals, height=h, color=CRIMSON, label="Unmitigated Loss ($B)")
+    ax2.barh(y - h / 2, r_vals, height=h, color=TEAL, label="With Relief + CRDC ($B)")
+    ax2.set_yticks(y)
+    ax2.set_yticklabels(lbls, fontsize=8.5)
+    ax2.grid(axis="x", color=GRID_C)
+    ax2.set_axisbelow(True)
+    ax2.set_xlabel("Mark-to-Market Sovereign Portfolio Loss ($B)")
+    ax2.legend(fontsize=8, frameon=True, facecolor="#ffffff", loc="lower right")
+    ax2.set_title("b  BIS Creditor-Bank Exposure Losses (Delayed Transition)", fontweight="bold", loc="left", fontsize=10)
+
+    fig.text(0.01, -0.02, "Source: Dynamic Stage 04b debt-accumulation recursion coupled with BIS WS_CBS_PUB ultimate-risk claims (5.5-yr duration).", fontsize=7.5, color=SLATE)
+    fig.tight_layout()
+    save_fig(fig, "fig05_doom_loop_creditor_losses")
+
+
+def plot_fig06(panel: pd.DataFrame, sov_df: pd.DataFrame, lp_df: pd.DataFrame, t1_df: pd.DataFrame) -> None:
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.6, 4.7), dpi=300)
+
+    # Panel a: Structural Hydro vs Fossil-Import Vulnerability Archetypes
+    mean_shares = panel.groupby("iso3")[["hydro_share", "fossil_import_share"]].mean().reset_index()
+    m_df = sov_df.merge(mean_shares, on="iso3", how="left")
+    reg_cols = {
+        "latin_america": CRIMSON,
+        "mea": AMBER,
+        "asia_pacific": TEAL,
+        "europe": NAVY,
+        "north_america": "#64748b",
+    }
+    reg_lbls = {
+        "latin_america": "Latin America",
+        "mea": "Middle East & Africa",
+        "asia_pacific": "Asia–Pacific",
+        "europe": "Europe",
+        "north_america": "North America",
+    }
+    for reg, grp in m_df.groupby("region"):
+        sizes = 40 + 260 * (grp["network_spillover_z"] / max(1e-6, m_df["network_spillover_z"].max()))
+        ax1.scatter(grp["hydro_share"] * 100, grp["fossil_import_share"] * 100, s=sizes, c=reg_cols.get(reg, SLATE), alpha=0.84, edgecolors="#ffffff", linewidth=0.8, label=reg_lbls.get(reg, reg))
+    for iso_tag in ("BRA", "MAR", "TUR", "GRC", "ETH", "ZMB", "URY", "CHL"):
+        row = m_df[m_df["iso3"] == iso_tag]
+        if not row.empty:
+            r0 = row.iloc[0]
+            ax1.text(r0["hydro_share"] * 100 + 1.5, r0["fossil_import_share"] * 100 + 1.2, iso_tag, fontsize=7.5, fontweight="bold", color="#0f172a")
+    ax1.grid(True, color=GRID_C)
+    ax1.set_xlabel("Hydropower Electricity Share (%)")
+    ax1.set_ylabel("Net Energy Import Share (%)")
+    ax1.legend(fontsize=7.8, frameon=True, facecolor="#ffffff", loc="upper right")
+    ax1.set_title("a  Structural Hydro–Fossil Vulnerability Archetypes", fontweight="bold", loc="left", fontsize=10)
+
+    # Panel b: Tier-1 Pure Market 10Y Spread IRF vs Full-Sample High-Debt IRF
+    hd_full = lp_df[(lp_df["regime_pair"] == "debt_regime") & (lp_df["regime"] == "high_debt")].sort_values("horizon")
+    ax2.fill_between(hd_full["horizon"], hd_full["ci_lower"], hd_full["ci_upper"], color=NAVY, alpha=0.12)
+    ax2.plot(hd_full["horizon"], hd_full["beta"], marker="s", color=NAVY, linewidth=2.0, linestyle="--", label="Full 40-Economy High-Debt")
+
+    if not t1_df.empty:
+        t1s = t1_df.sort_values("horizon")
+        t1_lo = t1s["beta_high_debt"] - 1.96 * t1s["se_high_debt"]
+        t1_hi = t1s["beta_high_debt"] + 1.96 * t1s["se_high_debt"]
+        ax2.fill_between(t1s["horizon"], t1_lo, t1_hi, color=CRIMSON, alpha=0.14)
+        ax2.plot(t1s["horizon"], t1s["beta_high_debt"], marker="o", color=CRIMSON, linewidth=2.2, label="Tier-1 Pure Market 10Y Yields")
+
+    ax2.axhline(0, color=SLATE, linestyle="--", linewidth=0.9)
+    ax2.grid(axis="y", color=GRID_C)
+    ax2.set_xlabel("Forecast Horizon (Years)")
+    ax2.set_ylabel("High-Debt Spread Response (bps)")
+    ax2.legend(fontsize=8, frameon=True, facecolor="#ffffff", loc="upper left")
+    ax2.set_title("b  Pure Market-Yield Subsample vs. Full-Sample IRF", fontweight="bold", loc="left", fontsize=10)
+
+    fig.text(0.01, -0.02, "Source: OWID/Ember hydropower shares, WDI energy imports, and OECD/ECB Tier-1 10-year bond spreads (1995–2024).", fontsize=7.5, color=SLATE)
+    fig.tight_layout()
+    save_fig(fig, "fig06_regional_tier1_mechanism")
+
+
 def main() -> None:
     setup_rc()
     FIG_DIR.mkdir(parents=True, exist_ok=True)
@@ -420,6 +523,8 @@ def main() -> None:
     plot_fig02(panel, r_sum)
     plot_fig03(lp_df, iv_df)
     plot_fig04(ngfs)
+    plot_fig05(ngfs)
+    plot_fig06(panel, sov_df, lp_df, t1_df)
     plot_figS1(mv_df)
     plot_figS2(r_sum, iv_df, sov_df)
 

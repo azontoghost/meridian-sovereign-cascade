@@ -34,5 +34,6 @@ if ($proc.ExitCode -ne 0) {
 }
 
 Invoke-Checked "Stage 04b NGFS Stress Tests" { python pipeline/python/04b_ngfs_stress_tests.py }
+Invoke-Checked "Stage 04c Monthly Tier-1 Validation" { python pipeline/python/04c_monthly_tier1_validation.py }
 Invoke-Checked "Stage 05 Figures & Web Bundle" { python pipeline/python/05_figures.py }
 Invoke-Checked "Integrity Test Suite" { pytest -v }
