@@ -502,6 +502,20 @@ def plot_fig06(panel: pd.DataFrame, sov_df: pd.DataFrame, lp_df: pd.DataFrame, t
     save_fig(fig, "fig06_regional_tier1_mechanism")
 
 
+def _sanitize_json(obj: object) -> object:
+    """Recursively replace non-finite floats (NaN/Inf) with None for strict RFC 8259 JSON."""
+    if isinstance(obj, dict):
+        return {k: _sanitize_json(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_sanitize_json(v) for v in obj]
+    if isinstance(obj, (float, np.floating)):
+        val = float(obj)
+        return None if (math.isnan(val) or math.isinf(val)) else val
+    if isinstance(obj, np.integer):
+        return int(obj)
+    return obj
+
+
 def main() -> None:
     setup_rc()
     FIG_DIR.mkdir(parents=True, exist_ok=True)
@@ -561,8 +575,11 @@ def main() -> None:
         "multiverse32": mv_df.to_dict(orient="records"),
         "ngfsCounterfactuals": ngfs,
     }
-    (PUBLIC_DATA_DIR / "cascade_bundle.json").write_text(json.dumps(bundle, indent=2), encoding="utf-8")
-    print("[Stage 05] Generated 4 Main + 2 SI 300 DPI figures + clean cascade_bundle.json")
+    clean_bundle = _sanitize_json(bundle)
+    (PUBLIC_DATA_DIR / "cascade_bundle.json").write_text(
+        json.dumps(clean_bundle, indent=2, allow_nan=False), encoding="utf-8"
+    )
+    print("[Stage 05] Generated 6 Main + 2 SI 300 DPI figures + clean cascade_bundle.json")
 
 
 if __name__ == "__main__":

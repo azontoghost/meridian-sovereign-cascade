@@ -135,8 +135,10 @@ const BIBTEX_CITATION = `@software{sarkodie2026meridian,
   author = {Sarkodie, Samuel Asumadu},
   title = {Meridian Sovereign Cascade: Compound Physical-Transition Climate Shocks and Sovereign Debt Stress},
   year = {2026},
-  version = {2.1.0},
-  url = {https://github.com/azontoghost/meridian-sovereign-cascade}
+  version = {2.0.0},
+  publisher = {Zenodo},
+  doi = {10.5281/zenodo.25467419},
+  url = {https://doi.org/10.5281/zenodo.25467419}
 }`;
 
 export default function App() {
@@ -144,6 +146,7 @@ export default function App() {
   const isEmbed = params.get('embed') === '1';
 
   const [bundle, setBundle] = useState<CascadeBundle | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<TabKey>((params.get('tab') as TabKey) || 'overview');
   const [groupFilter, setGroupFilter] = useState<'ALL' | 'EMDE' | 'DM'>('ALL');
   const [mapMetric, setMapMetric] = useState<'network_spillover_z' | 'compound_shock_z' | 'sovereign_spread_bps'>('network_spillover_z');
@@ -170,9 +173,20 @@ export default function App() {
   useEffect(() => {
     const base = import.meta.env.BASE_URL || './';
     fetch(`${base}data/cascade_bundle.json`)
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => setBundle(d))
-      .catch(() => setBundle(null));
+      .then(async (r) => {
+        if (!r.ok) throw new Error(`HTTP ${r.status} loading data bundle`);
+        const raw = await r.text();
+        const sanitized = raw.replace(/:\s*-?(?:NaN|Infinity)\b/g, ': null');
+        return JSON.parse(sanitized) as CascadeBundle;
+      })
+      .then((d) => {
+        setBundle(d);
+        setLoadError(null);
+      })
+      .catch((err: unknown) => {
+        setBundle(null);
+        setLoadError(err instanceof Error ? err.message : 'Unable to parse workbench data bundle.');
+      });
   }, []);
 
   // Sync interactive state to URL query parameters for shareable deep links
@@ -394,7 +408,11 @@ export default function App() {
     return (
       <div style={{ maxWidth: 1120, margin: '40px auto', padding: 24 }}>
         <div style={CARD_STYLE}>
-          Run <code>.\run_pipeline.ps1 -Mode auto</code> to generate the interactive workbench data bundle.
+          {loadError ? (
+            <span>Failed to load workbench data bundle: <code>{loadError}</code></span>
+          ) : (
+            <span>Loading Sovereign Contagion Workbench data bundle... (for local development, run <code>.\run_pipeline.ps1 -Mode auto</code>).</span>
+          )}
         </div>
       </div>
     );

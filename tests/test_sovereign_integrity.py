@@ -98,7 +98,13 @@ def test_ngfs_counterfactual_dominance() -> None:
 
 
 def test_artifacts_latex_timestamps_and_bundle_hygiene() -> None:
-    bundle = json.loads((ROOT / "public" / "data" / "cascade_bundle.json").read_text(encoding="utf-8"))
+    def _reject_nonfinite(const: str) -> None:
+        raise ValueError(f"Non-standard JSON constant found in cascade_bundle.json: {const}")
+
+    bundle = json.loads(
+        (ROOT / "public" / "data" / "cascade_bundle.json").read_text(encoding="utf-8"),
+        parse_constant=_reject_nonfinite,
+    )
     ts = bundle["generatedAt"]
     assert not ts.endswith("+00:00Z")
     assert re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}", ts)

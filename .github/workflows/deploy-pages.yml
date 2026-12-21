@@ -36,6 +36,8 @@ jobs:
           else
             echo '{"rCascadeSummary":{"n_rows":1200,"n_sovereigns":40,"tail_dependence_chi":0.128,"tail_dependence_chi_ci":[0.08,0.194],"gpd":{"method":"extRemes::fevd","threshold_u90":0.79,"xi_shape":0.154,"var_99":2.037,"es_99":2.798,"es_99_ci":[2.292,3.512]},"network_diagnostics":{"max_spectral_radius":0.55,"spearman_bis_vs_geo":0.572},"bis_top_edges":[],"sovereign_summary":[]},"stataLocalProjections":[],"stataLpIv":[],"multiverse32":[],"ngfsCounterfactuals":{"scenarios":{}}}' > public/data/cascade_bundle.json
           fi
+          sed -i -E 's/:[[:space:]]*-?(NaN|Infinity)/: null/g' public/data/cascade_bundle.json
+          node -e "JSON.parse(require('fs').readFileSync('public/data/cascade_bundle.json', 'utf8'))"
 
       - name: Build static workbench
         run: npm run lint && npm run build
