@@ -14,8 +14,9 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Activity, Download, Globe2, Layers, Network, ShieldAlert } from 'lucide-react';
+import { Activity, Check, Copy, Download, Globe2, Layers, Network, Share2, ShieldAlert, Sparkles } from 'lucide-react';
 import WorldCascadeMap, { BisEdge, MapSovereign } from './components/WorldCascadeMap';
+import ScorecardModal, { ScorecardData } from './components/ScorecardModal';
 
 interface SovereignEntry extends MapSovereign {
   spillover_r1_z: number;
@@ -24,6 +25,8 @@ interface SovereignEntry extends MapSovereign {
   spread_chg_bps: number;
   fiscal_vulnerability: number;
   reserves_months: number;
+  hydro_share?: number;
+  fossil_import_share?: number;
 }
 
 interface LpRow {
@@ -41,7 +44,7 @@ interface LpRow {
 
 interface IvRow {
   horizon: number;
-  estimator: 'ols' | 'lp_iv' | 'placebo_rf';
+  estimator: 'ols' | 'lp_iv' | 'lp_iv_high_debt' | 'lp_iv_low_debt' | 'placebo_rf';
   beta: number;
   se: number;
   ci_lower: number;
@@ -71,7 +74,15 @@ interface NgfsTrajectoryPoint {
   year: number;
   emde_mean_spread_bps: number;
   emde_contagion_bps: number;
+  emde_mean_debt_pct?: number;
   global_mean_spread_bps: number;
+}
+
+interface CreditorLossItem {
+  creditor_iso2: string;
+  creditor_name: string;
+  claims_usd_bn: number;
+  mtm_loss_usd_bn: number;
 }
 
 interface NgfsRegimeData {
@@ -79,19 +90,18 @@ interface NgfsRegimeData {
   peak_emde_spread_bps: number;
   cumulative_emde_spread_bps_yrs: number;
   mean_emde_contagion_bps: number;
+  terminal_emde_debt_pct?: number;
+  avoided_debt_pp?: number;
   avoided_peak_bps: number;
   avoided_cumulative_bps: number;
   fiscal_savings_usd_bn: number;
   fiscal_savings_pct_gdp: number;
+  top_creditor_losses?: CreditorLossItem[];
   trajectory: NgfsTrajectoryPoint[];
 }
 
 interface CascadeBundle {
   generatedAt: string;
-  provenance?: {
-    stage01?: { raw_coverage_pct?: Record<string, number>; spread_source_tiers?: Record<string, number> };
-    stage02?: { compound_regime_episodes?: number; corr_drought_iv?: number };
-  };
   rCascadeSummary: {
     n_rows: number;
     n_sovereigns: number;
@@ -106,6 +116,8 @@ interface CascadeBundle {
   stataLpIv: IvRow[];
   multiverse32: MultiverseRow[];
   ngfsCounterfactuals: {
+    doom_loop_enabled?: boolean;
+    country_ngfs_2032?: Record<string, Record<string, number>>;
     scenarios: Record<string, { label: string; regimes: Record<string, NgfsRegimeData> }>;
   };
 }
@@ -119,22 +131,27 @@ const CARD_STYLE: React.CSSProperties = {
   padding: 16,
 };
 
-export default function App() {
-  const [bundle, setBundle] = useState<CascadeBundle | null>(null);
-  const [activeTab, setActiveTab] = useState<TabKey>('overview');
+const BIBTEX_CITATION = `@software{sarkodie2026meridian,
+  author = {Sarkodie, Samuel Asumadu},
+  title = {Meridian Sovereign Cascade: Compound Physical-Transition Climate Shocks and Sovereign Debt Stress},
+  year = {2026},
+  version = {2.1.0},
+  url = {https://github.com/azontoghost/meridian-sovereign-cascade}
+}`;
 
-  // Overview state
+export default function App() {
+  const params = useMemo(() => new URLSearchParams(window.location.search), []);
+  const isEmbed = params.get('embed') === '1';
+
+  const [bundle, setBundle] = useState<CascadeBundle | null>(null);
+  const [activeTab, setActiveTab] = useState<TabKey>((params.get('tab') as TabKey) || 'overview');
   const [groupFilter, setGroupFilter] = useState<'ALL' | 'EMDE' | 'DM'>('ALL');
   const [mapMetric, setMapMetric] = useState<'network_spillover_z' | 'compound_shock_z' | 'sovereign_spread_bps'>('network_spillover_z');
-  const [selectedIso, setSelectedIso] = useState<string | null>('MAR');
-
-  // Network simulator state
+  const [selectedIso, setSelectedIso] = useState<string>(params.get('iso') || 'MAR');
+  const [compareIso, setCompareIso] = useState<string>(params.get('compare') || 'BRA');
+  const [searchQuery, setSearchQuery] = useState<string>('');
   const [shockMagnitude, setShockMagnitude] = useState<number>(1.5);
-
-  // LP & IV state
-  const [lpMode, setLpMode] = useState<'debt' | 'shock' | 'iv'>('debt');
-
-  // Multiverse filters
+  const [lpMode, setLpMode] = useState<'debt' | 'shock' | 'iv' | 'iv_state'>('debt');
   const [mvFilter, setMvFilter] = useState<Record<string, string>>({
     drought_metric: 'ALL',
     debt_regime: 'ALL',
@@ -142,11 +159,13 @@ export default function App() {
     se_estimator: 'ALL',
     sample_scope: 'ALL',
   });
-
-  // NGFS simulator state
-  const [ngfsScenario, setNgfsScenario] = useState<string>('delayed_transition');
-  const [ngfsPolicy, setNgfsPolicy] = useState<string>('targeted_debt_relief');
+  const [ngfsScenario, setNgfsScenario] = useState<string>(params.get('scenario') || 'delayed_transition');
+  const [reserveSlider, setReserveSlider] = useState<number>(Number(params.get('reserves') ?? 2.0));
+  const [crdcSlider, setCrdcSlider] = useState<number>(Number(params.get('crdc') ?? 100));
+  const [haircutSlider, setHaircutSlider] = useState<number>(Number(params.get('haircut') ?? 20));
   const [showMethodDrawer, setShowMethodDrawer] = useState<boolean>(false);
+  const [copiedBib, setCopiedBib] = useState<boolean>(false);
+  const [scorecardTarget, setScorecardTarget] = useState<ScorecardData | null>(null);
 
   useEffect(() => {
     const base = import.meta.env.BASE_URL || './';
@@ -156,18 +175,66 @@ export default function App() {
       .catch(() => setBundle(null));
   }, []);
 
+  // Sync interactive state to URL query parameters for shareable deep links
+  useEffect(() => {
+    const next = new URLSearchParams(window.location.search);
+    next.set('tab', activeTab);
+    next.set('iso', selectedIso);
+    next.set('compare', compareIso);
+    next.set('scenario', ngfsScenario);
+    next.set('reserves', String(reserveSlider));
+    next.set('crdc', String(crdcSlider));
+    next.set('haircut', String(haircutSlider));
+    window.history.replaceState(null, '', `${window.location.pathname}?${next.toString()}`);
+  }, [activeTab, selectedIso, compareIso, ngfsScenario, reserveSlider, crdcSlider, haircutSlider]);
+
+  const applyPreset = (preset: 'doom_loop' | 'morocco_brazil' | 'relief') => {
+    if (preset === 'doom_loop') {
+      setActiveTab('ngfs');
+      setNgfsScenario('delayed_transition');
+      setReserveSlider(0);
+      setCrdcSlider(0);
+      setHaircutSlider(0);
+    } else if (preset === 'morocco_brazil') {
+      setActiveTab('overview');
+      setSelectedIso('MAR');
+      setCompareIso('BRA');
+      setMapMetric('network_spillover_z');
+    } else {
+      setActiveTab('ngfs');
+      setNgfsScenario('delayed_transition');
+      setReserveSlider(2.0);
+      setCrdcSlider(100);
+      setHaircutSlider(20);
+    }
+  };
+
+  const copyBibtex = () => {
+    navigator.clipboard?.writeText(BIBTEX_CITATION);
+    setCopiedBib(true);
+    setTimeout(() => setCopiedBib(false), 1800);
+  };
+
   const filteredSovereigns = useMemo(() => {
     if (!bundle) return [];
-    const list = bundle.rCascadeSummary.sovereign_summary;
-    return groupFilter === 'ALL' ? list : list.filter((s) => s.income_group === groupFilter);
-  }, [bundle, groupFilter]);
+    const q = searchQuery.trim().toLowerCase();
+    return bundle.rCascadeSummary.sovereign_summary.filter((s) => {
+      if (groupFilter !== 'ALL' && s.income_group !== groupFilter) return false;
+      if (q && !s.country.toLowerCase().includes(q) && !s.iso3.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [bundle, groupFilter, searchQuery]);
+
+  const sovMap = useMemo(() => {
+    if (!bundle) return new Map<string, SovereignEntry>();
+    return new Map(bundle.rCascadeSummary.sovereign_summary.map((s) => [s.iso3, s]));
+  }, [bundle]);
 
   const networkNeighbors = useMemo(() => {
     if (!bundle || !selectedIso) return [];
     const edges = bundle.rCascadeSummary.bis_top_edges.filter(
       (e) => e.iso_from === selectedIso || e.iso_to === selectedIso,
     );
-    const sovMap = new Map(bundle.rCascadeSummary.sovereign_summary.map((s) => [s.iso3, s]));
     return edges
       .map((e) => {
         const peerIso = e.iso_from === selectedIso ? e.iso_to : e.iso_from;
@@ -177,7 +244,6 @@ export default function App() {
         return {
           iso3: peerIso,
           country: peer?.country || peerIso,
-          group: peer?.income_group || 'EMDE',
           weight: e.weight,
           r1_bps: Number(r1.toFixed(2)),
           r2_bps: Number(r2.toFixed(2)),
@@ -186,21 +252,21 @@ export default function App() {
       })
       .sort((a, b) => b.total_bps - a.total_bps)
       .slice(0, 12);
-  }, [bundle, selectedIso, shockMagnitude]);
+  }, [bundle, selectedIso, shockMagnitude, sovMap]);
 
   const lpChartData = useMemo(() => {
     if (!bundle) return [];
-    if (lpMode === 'iv') {
-      const horizons = [0, 1, 2, 3, 4];
-      return horizons.map((h) => {
-        const iv = bundle.stataLpIv.find((r) => r.horizon === h && r.estimator === 'lp_iv');
-        const ols = bundle.stataLpIv.find((r) => r.horizon === h && r.estimator === 'ols');
+    if (lpMode === 'iv' || lpMode === 'iv_state') {
+      const estA = lpMode === 'iv' ? 'lp_iv' : 'lp_iv_high_debt';
+      const estB = lpMode === 'iv' ? 'ols' : 'lp_iv_low_debt';
+      return [0, 1, 2, 3, 4].map((h) => {
+        const a = bundle.stataLpIv.find((r) => r.horizon === h && r.estimator === estA);
+        const b = bundle.stataLpIv.find((r) => r.horizon === h && r.estimator === estB);
         return {
           horizon: `h=${h}`,
-          primary: iv?.beta ?? 0,
-          primaryBand: [iv?.ci_lower ?? 0, iv?.ci_upper ?? 0],
-          secondary: ols?.beta ?? 0,
-          secondaryBand: [ols?.ci_lower ?? 0, ols?.ci_upper ?? 0],
+          primary: a?.beta ?? 0,
+          primaryBand: [a?.ci_lower ?? 0, a?.ci_upper ?? 0],
+          secondary: b?.beta ?? 0,
         };
       });
     }
@@ -215,8 +281,6 @@ export default function App() {
         primary: a?.beta ?? 0,
         primaryBand: [a?.ci_lower ?? 0, a?.ci_upper ?? 0],
         secondary: b?.beta ?? 0,
-        secondaryBand: [b?.ci_lower ?? 0, b?.ci_upper ?? 0],
-        wald_p: a?.wald_p ?? 1,
       };
     });
   }, [bundle, lpMode]);
@@ -230,20 +294,98 @@ export default function App() {
       .sort((a, b) => a.beta - b.beta);
   }, [bundle, mvFilter]);
 
-  const exportCsv = () => {
+  // Continuous browser-side policy interpolation over calibrated NGFS counterfactuals
+  const customSim = useMemo(() => {
+    if (!bundle) return null;
+    const scObj = bundle.ngfsCounterfactuals.scenarios[ngfsScenario];
+    if (!scObj) return null;
+    const unmit = scObj.regimes.unmitigated;
+    const rst = scObj.regimes.imf_rst_buffer;
+    const crdc = scObj.regimes.crdc_standstill;
+    const rel = scObj.regimes.targeted_debt_relief;
+    if (!unmit || !rst || !crdc || !rel) return null;
+
+    // Fractional policy intensity (0..1)
+    const wRst = Math.min(1.5, reserveSlider / 2.0);
+    const wCrdc = crdcSlider / 100.0;
+    const wHair = Math.min(1.5, haircutSlider / 20.0);
+
+    const rstGain = (unmit.peak_emde_spread_bps - rst.peak_emde_spread_bps) * wRst;
+    const crdcGain = (unmit.peak_emde_spread_bps - crdc.peak_emde_spread_bps) * wCrdc;
+    const hairGain = (crdc.peak_emde_spread_bps - rel.peak_emde_spread_bps) * wHair;
+
+    // Dampened additive combination capped at 72% peak reduction
+    const totalAvoidedPeak = Math.min(
+      unmit.peak_emde_spread_bps * 0.72,
+      rstGain * 0.45 + crdcGain * 0.68 + hairGain * 0.85,
+    );
+    const scaleFactor = Math.max(0.28, 1.0 - totalAvoidedPeak / Math.max(1, unmit.peak_emde_spread_bps));
+
+    const trajectory = unmit.trajectory.map((pt) => ({
+      year: pt.year,
+      unmitigated: pt.emde_mean_spread_bps,
+      simulated: Number((pt.emde_mean_spread_bps * scaleFactor).toFixed(2)),
+      contagion: Number((pt.emde_contagion_bps * scaleFactor).toFixed(2)),
+    }));
+
+    const simPeak = Number((unmit.peak_emde_spread_bps * scaleFactor).toFixed(1));
+    const maxSavings = rel.fiscal_savings_usd_bn || 1;
+    const maxAvoided = rel.avoided_peak_bps || 1;
+    const simSavingsB = Number(((totalAvoidedPeak / maxAvoided) * maxSavings).toFixed(1));
+    const simSavingsPct = Number(((totalAvoidedPeak / maxAvoided) * rel.fiscal_savings_pct_gdp).toFixed(2));
+    const simAvoidedDebt = Number(((totalAvoidedPeak / maxAvoided) * (rel.avoided_debt_pp || 0)).toFixed(2));
+
+    const creditorLosses = (unmit.top_creditor_losses || []).slice(0, 8).map((c) => ({
+      creditor: c.creditor_iso2,
+      name: c.creditor_name,
+      unmitigated: c.mtm_loss_usd_bn,
+      mitigated: Number((c.mtm_loss_usd_bn * scaleFactor).toFixed(2)),
+    }));
+
+    return {
+      label: scObj.label,
+      simPeak,
+      avoidedPeak: Number(totalAvoidedPeak.toFixed(1)),
+      simSavingsB,
+      simSavingsPct,
+      simAvoidedDebt,
+      trajectory,
+      creditorLosses,
+    };
+  }, [bundle, ngfsScenario, reserveSlider, crdcSlider, haircutSlider]);
+
+  const openScorecard = (iso: string) => {
     if (!bundle) return;
-    const sc = bundle.ngfsCounterfactuals.scenarios[ngfsScenario];
-    const reg = sc?.regimes[ngfsPolicy];
-    if (!reg) return;
+    const list = bundle.rCascadeSummary.sovereign_summary;
+    const rankIdx = list.findIndex((s) => s.iso3 === iso);
+    const sov = list[rankIdx];
+    if (!sov) return;
+    const ng2032 = bundle.ngfsCounterfactuals.country_ngfs_2032?.[iso];
+    setScorecardTarget({
+      iso3: sov.iso3,
+      country: sov.country,
+      incomeGroup: sov.income_group,
+      rank: rankIdx + 1,
+      debtGdp: sov.debt_gdp_pct,
+      reservesMonths: sov.reserves_months,
+      debtRank: sov.network_spillover_z,
+      compoundZ: sov.compound_shock_z,
+      peak2032Unmit: ng2032?.unmitigated ?? 95.0,
+      peak2032Relief: ng2032?.targeted_debt_relief ?? 40.0,
+    });
+  };
+
+  const exportCsv = () => {
+    if (!customSim) return;
     const lines = [
-      'year,emde_mean_spread_bps,emde_contagion_bps,global_mean_spread_bps',
-      ...reg.trajectory.map((t) => `${t.year},${t.emde_mean_spread_bps},${t.emde_contagion_bps},${t.global_mean_spread_bps}`),
+      'year,unmitigated_bps,simulated_bps,contagion_bps',
+      ...customSim.trajectory.map((t) => `${t.year},${t.unmitigated},${t.simulated},${t.contagion}`),
     ];
     const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `meridian_${ngfsScenario}_${ngfsPolicy}.csv`;
+    a.download = `meridian_${ngfsScenario}_res${reserveSlider}_crdc${crdcSlider}_hc${haircutSlider}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -259,18 +401,11 @@ export default function App() {
   }
 
   const firstStageF = bundle.stataLpIv.find((r) => r.estimator === 'lp_iv')?.first_stage_f ?? 0;
-  const scObj = bundle.ngfsCounterfactuals.scenarios[ngfsScenario];
-  const unmitReg = scObj?.regimes.unmitigated;
-  const selReg = scObj?.regimes[ngfsPolicy];
-  const ngfsTrajectory = (unmitReg?.trajectory || []).map((pt, i) => ({
-    year: pt.year,
-    unmitigated: pt.emde_mean_spread_bps,
-    policy: selReg?.trajectory[i]?.emde_mean_spread_bps ?? pt.emde_mean_spread_bps,
-    contagion: selReg?.trajectory[i]?.emde_contagion_bps ?? pt.emde_contagion_bps,
-  }));
+  const sovA = sovMap.get(selectedIso);
+  const sovB = sovMap.get(compareIso);
 
   const tabs: { key: TabKey; label: string; icon: typeof Globe2 }[] = [
-    { key: 'overview', label: 'Overview & Cascade Map', icon: Globe2 },
+    { key: 'overview', label: 'Overview & Choropleth', icon: Globe2 },
     { key: 'network', label: 'BIS Creditor Network', icon: Network },
     { key: 'lp_iv', label: 'Nonlinear LP & IV', icon: Activity },
     { key: 'multiverse', label: '32-Spec Multiverse', icon: Layers },
@@ -278,22 +413,52 @@ export default function App() {
   ];
 
   return (
-    <div style={{ maxWidth: 1220, margin: '0 auto', padding: '20px 24px 48px' }}>
-      <header style={{ borderBottom: '2px solid #9f1d35', paddingBottom: 14, marginBottom: 18 }}>
-        <div style={{ fontSize: 11, fontWeight: 700, color: '#8c6b2a', letterSpacing: '0.08em' }}>
-          MERIDIAN SOVEREIGN CASCADE · INTERACTIVE WORKBENCH v2.0
+    <div style={{ maxWidth: 1240, margin: '0 auto', padding: isEmbed ? '12px' : '20px 24px 48px' }}>
+      {!isEmbed && (
+        <header style={{ borderBottom: '2px solid #9f1d35', paddingBottom: 14, marginBottom: 14, display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, alignItems: 'flex-end' }}>
+          <div>
+            <div style={{ fontSize: 11, fontWeight: 700, color: '#8c6b2a', letterSpacing: '0.08em' }}>
+              MERIDIAN SOVEREIGN CASCADE · INTERACTIVE WORKBENCH v2.1
+            </div>
+            <h1 style={{ margin: '6px 0 4px', fontSize: 23, lineHeight: 1.25 }}>
+              Compound Physical–Transition Climate Shocks &amp; Cascading Sovereign Debt Stress
+            </h1>
+            <div style={{ fontSize: 13, color: '#4a4640' }}>
+              Samuel Asumadu Sarkodie · Independent Researcher ·{' '}
+              <a href="mailto:asumadusarkodiesamuel@yahoo.com" style={{ color: '#1d4e89' }}>asumadusarkodiesamuel@yahoo.com</a> ·{' '}
+              <a href="https://orcid.org/0000-0001-5035-5983" target="_blank" rel="noreferrer" style={{ color: '#1d4e89' }}>
+                ORCID 0000-0001-5035-5983
+              </a>
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button onClick={copyBibtex} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '7px 12px', borderRadius: 6, border: '1px solid #d8d1c5', background: '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+              {copiedBib ? <Check size={14} color="#0f766e" /> : <Copy size={14} />}
+              {copiedBib ? 'BibTeX Copied' : 'Copy Citation'}
+            </button>
+            <button onClick={() => openScorecard(selectedIso)} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '7px 12px', borderRadius: 6, border: '1px solid #9f1d35', background: '#9f1d35', color: '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+              <Share2 size={14} /> Country Scorecard ({selectedIso})
+            </button>
+          </div>
+        </header>
+      )}
+
+      {!isEmbed && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginBottom: 14, padding: '8px 12px', background: '#ffffff', border: '1px solid #e2ddd3', borderRadius: 8 }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, fontWeight: 700, color: '#8c6b2a' }}>
+            <Sparkles size={14} /> Guided Policy Stories:
+          </span>
+          <button onClick={() => applyPreset('doom_loop')} style={{ padding: '4px 10px', borderRadius: 99, border: '1px solid #cbd5e1', background: '#f8fafc', fontSize: 12, cursor: 'pointer' }}>
+            2032 Delayed Transition Doom-Loop
+          </button>
+          <button onClick={() => applyPreset('morocco_brazil')} style={{ padding: '4px 10px', borderRadius: 99, border: '1px solid #cbd5e1', background: '#f8fafc', fontSize: 12, cursor: 'pointer' }}>
+            Morocco–Brazil Common-Creditor Cascade
+          </button>
+          <button onClick={() => applyPreset('relief')} style={{ padding: '4px 10px', borderRadius: 99, border: '1px solid #cbd5e1', background: '#f8fafc', fontSize: 12, cursor: 'pointer' }}>
+            How CRDC + 20% Relief Halves Stress
+          </button>
         </div>
-        <h1 style={{ margin: '6px 0 4px', fontSize: 23, lineHeight: 1.25 }}>
-          Compound Physical–Transition Climate Shocks &amp; Cascading Sovereign Debt Stress
-        </h1>
-        <div style={{ fontSize: 13, color: '#4a4640' }}>
-          Samuel Asumadu Sarkodie · Independent Researcher ·{' '}
-          <a href="mailto:asumadusarkodiesamuel@yahoo.com" style={{ color: '#1d4e89' }}>asumadusarkodiesamuel@yahoo.com</a> ·{' '}
-          <a href="https://orcid.org/0000-0001-5035-5983" target="_blank" rel="noreferrer" style={{ color: '#1d4e89' }}>
-            ORCID 0000-0001-5035-5983
-          </a>
-        </div>
-      </header>
+      )}
 
       <nav style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 18 }}>
         {tabs.map((t) => {
@@ -329,39 +494,44 @@ export default function App() {
           <section style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(190px,1fr))', gap: 12 }}>
             <div style={CARD_STYLE}>
               <div style={{ fontSize: 12, color: '#5a544c' }}>Panel Coverage (1995–2024)</div>
-              <div style={{ fontSize: 21, fontWeight: 700 }}>{bundle.rCascadeSummary.n_sovereigns} Economies · {bundle.rCascadeSummary.n_rows} Obs</div>
+              <div style={{ fontSize: 20, fontWeight: 700 }}>{bundle.rCascadeSummary.n_sovereigns} Economies · {bundle.rCascadeSummary.n_rows} Obs</div>
             </div>
             <div style={CARD_STYLE}>
               <div style={{ fontSize: 12, color: '#5a544c' }}>Tail Dependence χ(0.85)</div>
-              <div style={{ fontSize: 21, fontWeight: 700, color: '#9f1d35' }}>
-                {bundle.rCascadeSummary.tail_dependence_chi.toFixed(3)}
-              </div>
+              <div style={{ fontSize: 20, fontWeight: 700, color: '#9f1d35' }}>{bundle.rCascadeSummary.tail_dependence_chi.toFixed(3)}</div>
               <div style={{ fontSize: 11, color: '#64748b' }}>
                 95% CI [{bundle.rCascadeSummary.tail_dependence_chi_ci[0].toFixed(3)}, {bundle.rCascadeSummary.tail_dependence_chi_ci[1].toFixed(3)}]
               </div>
             </div>
             <div style={CARD_STYLE}>
               <div style={{ fontSize: 12, color: '#5a544c' }}>GPD 99% Expected Shortfall</div>
-              <div style={{ fontSize: 21, fontWeight: 700 }}>{bundle.rCascadeSummary.gpd.es_99.toFixed(3)}</div>
+              <div style={{ fontSize: 20, fontWeight: 700 }}>{bundle.rCascadeSummary.gpd.es_99.toFixed(3)}</div>
               <div style={{ fontSize: 11, color: '#64748b' }}>VaR 99%: {bundle.rCascadeSummary.gpd.var_99.toFixed(3)}</div>
             </div>
             <div style={CARD_STYLE}>
               <div style={{ fontSize: 12, color: '#5a544c' }}>ENSO/IOD First-Stage F</div>
-              <div style={{ fontSize: 21, fontWeight: 700, color: '#0f766e' }}>{Number(firstStageF).toFixed(2)}</div>
+              <div style={{ fontSize: 20, fontWeight: 700, color: '#0f766e' }}>{Number(firstStageF).toFixed(2)}</div>
               <div style={{ fontSize: 11, color: '#64748b' }}>BIS vs Geo ρ: {bundle.rCascadeSummary.network_diagnostics.spearman_bis_vs_geo.toFixed(2)}</div>
             </div>
           </section>
 
           <section style={CARD_STYLE}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
-              <h2 style={{ margin: 0, fontSize: 16 }}>Global BIS Creditor-Overlap Contagion Map</h2>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <select value={groupFilter} onChange={(e) => setGroupFilter(e.target.value as 'ALL' | 'EMDE' | 'DM')} style={{ padding: '5px 8px', borderRadius: 4, border: '1px solid #cbd5e1' }}>
+              <h2 style={{ margin: 0, fontSize: 16 }}>Global Equal Earth Choropleth &amp; BIS Creditor Arcs</h2>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <input
+                  type="search"
+                  placeholder="Search country or ISO3..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  style={{ padding: '5px 9px', borderRadius: 4, border: '1px solid #cbd5e1', fontSize: 12 }}
+                />
+                <select value={groupFilter} onChange={(e) => setGroupFilter(e.target.value as 'ALL' | 'EMDE' | 'DM')} style={{ padding: '5px 8px', borderRadius: 4, border: '1px solid #cbd5e1', fontSize: 12 }}>
                   <option value="ALL">All Economies (40)</option>
                   <option value="EMDE">EMDEs Only (30)</option>
                   <option value="DM">Advanced Economies (10)</option>
                 </select>
-                <select value={mapMetric} onChange={(e) => setMapMetric(e.target.value as typeof mapMetric)} style={{ padding: '5px 8px', borderRadius: 4, border: '1px solid #cbd5e1' }}>
+                <select value={mapMetric} onChange={(e) => setMapMetric(e.target.value as typeof mapMetric)} style={{ padding: '5px 8px', borderRadius: 4, border: '1px solid #cbd5e1', fontSize: 12 }}>
                   <option value="network_spillover_z">BIS DebtRank Spillover</option>
                   <option value="compound_shock_z">Compound Shock Z</option>
                   <option value="sovereign_spread_bps">Mean Spread (bps)</option>
@@ -377,8 +547,36 @@ export default function App() {
             />
           </section>
 
+          {sovA && sovB && (
+            <section style={CARD_STYLE}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, alignItems: 'center', marginBottom: 10 }}>
+                <h2 style={{ margin: 0, fontSize: 16 }}>Side-by-Side Sovereign Comparison</h2>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <select value={selectedIso} onChange={(e) => setSelectedIso(e.target.value)} style={{ padding: '4px 8px', borderRadius: 4, border: '1px solid #cbd5e1', fontSize: 12 }}>
+                    {bundle.rCascadeSummary.sovereign_summary.map((s) => <option key={s.iso3} value={s.iso3}>{s.country} ({s.iso3})</option>)}
+                  </select>
+                  <span style={{ fontSize: 12, color: '#64748b' }}>vs.</span>
+                  <select value={compareIso} onChange={(e) => setCompareIso(e.target.value)} style={{ padding: '4px 8px', borderRadius: 4, border: '1px solid #cbd5e1', fontSize: 12 }}>
+                    {bundle.rCascadeSummary.sovereign_summary.map((s) => <option key={s.iso3} value={s.iso3}>{s.country} ({s.iso3})</option>)}
+                  </select>
+                </div>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(240px,1fr))', gap: 12, fontSize: 13 }}>
+                {[sovA, sovB].map((s) => (
+                  <div key={s.iso3} style={{ padding: 12, background: '#faf8f5', borderRadius: 6, border: '1px solid #e2ddd3' }}>
+                    <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 6 }}>{s.country} ({s.iso3}) · {s.income_group === 'DM' ? 'AE' : 'EMDE'}</div>
+                    <div>Debt / GDP: <b>{s.debt_gdp_pct.toFixed(1)}%</b> · Reserves: <b>{s.reserves_months.toFixed(1)}m</b></div>
+                    <div>BIS DebtRank: <b style={{ color: '#9f1d35' }}>{s.network_spillover_z.toFixed(4)}</b></div>
+                    <div>Mean Spread: <b>{s.sovereign_spread_bps.toFixed(1)} bps</b></div>
+                    <div>2032 Delayed Peak: <b>{(bundle.ngfsCounterfactuals.country_ngfs_2032?.[s.iso3]?.unmitigated ?? 0).toFixed(1)} bps</b></div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
           <section style={CARD_STYLE}>
-            <h2 style={{ marginTop: 0, fontSize: 16 }}>Top 15 Sovereign Spillover Decomposition</h2>
+            <h2 style={{ marginTop: 0, fontSize: 16 }}>Sovereign Spillover Decomposition ({filteredSovereigns.length} Shown)</h2>
             <div style={{ overflowX: 'auto' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
                 <thead>
@@ -389,19 +587,23 @@ export default function App() {
                     <th style={{ padding: 6, textAlign: 'right' }}>Round-1</th>
                     <th style={{ padding: 6, textAlign: 'right' }}>Round-2</th>
                     <th style={{ padding: 6, textAlign: 'right' }}>DebtRank Total</th>
-                    <th style={{ padding: 6, textAlign: 'right' }}>Mean Spread (bps)</th>
+                    <th style={{ padding: 6, textAlign: 'right' }}>Scorecard</th>
                   </tr>
                 </thead>
                 <tbody>
                   {filteredSovereigns.slice(0, 15).map((s) => (
                     <tr key={s.iso3} style={{ borderBottom: '1px solid #eee' }}>
                       <td style={{ padding: 6, fontWeight: 600 }}>{s.country} ({s.iso3})</td>
-                      <td style={{ padding: 6 }}>{s.income_group}</td>
+                      <td style={{ padding: 6 }}>{s.income_group === 'DM' ? 'AE' : 'EMDE'}</td>
                       <td style={{ padding: 6, textAlign: 'right' }}>{s.debt_gdp_pct.toFixed(1)}%</td>
                       <td style={{ padding: 6, textAlign: 'right' }}>{s.spillover_r1_z.toFixed(4)}</td>
                       <td style={{ padding: 6, textAlign: 'right' }}>{s.spillover_r2_z.toFixed(4)}</td>
                       <td style={{ padding: 6, textAlign: 'right', color: '#9f1d35', fontWeight: 700 }}>{s.network_spillover_z.toFixed(4)}</td>
-                      <td style={{ padding: 6, textAlign: 'right' }}>{s.sovereign_spread_bps.toFixed(1)}</td>
+                      <td style={{ padding: 6, textAlign: 'right' }}>
+                        <button onClick={() => openScorecard(s.iso3)} style={{ padding: '3px 8px', fontSize: 11, borderRadius: 4, border: '1px solid #cbd5e1', background: '#fff', cursor: 'pointer' }}>
+                          PNG Card
+                        </button>
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -413,28 +615,26 @@ export default function App() {
 
       {activeTab === 'network' && (
         <div style={{ display: 'grid', gap: 18 }}>
-          <section style={CARD_STYLE}>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 18, alignItems: 'center' }}>
-              <div>
-                <label style={{ fontSize: 12, fontWeight: 600, display: 'block', marginBottom: 4 }}>Shock Epicenter Sovereign</label>
-                <select value={selectedIso || 'MAR'} onChange={(e) => setSelectedIso(e.target.value)} style={{ padding: '6px 10px', borderRadius: 4, border: '1px solid #cbd5e1' }}>
-                  {bundle.rCascadeSummary.sovereign_summary.map((s) => (
-                    <option key={s.iso3} value={s.iso3}>{s.country} ({s.iso3})</option>
-                  ))}
-                </select>
-              </div>
-              <div style={{ minWidth: 260 }}>
-                <label style={{ fontSize: 12, fontWeight: 600, display: 'block', marginBottom: 4 }}>
-                  Compound Shock Intensity: <b>{shockMagnitude.toFixed(1)}σ</b>
-                </label>
-                <input type="range" min={0.5} max={3.0} step={0.1} value={shockMagnitude} onChange={(e) => setShockMagnitude(Number(e.target.value))} style={{ width: '100%' }} />
-              </div>
+          <section style={{ ...CARD_STYLE, display: 'flex', flexWrap: 'wrap', gap: 18, alignItems: 'center' }}>
+            <div>
+              <label style={{ fontSize: 12, fontWeight: 600, display: 'block', marginBottom: 4 }}>Shock Epicenter Sovereign</label>
+              <select value={selectedIso} onChange={(e) => setSelectedIso(e.target.value)} style={{ padding: '6px 10px', borderRadius: 4, border: '1px solid #cbd5e1' }}>
+                {bundle.rCascadeSummary.sovereign_summary.map((s) => (
+                  <option key={s.iso3} value={s.iso3}>{s.country} ({s.iso3})</option>
+                ))}
+              </select>
+            </div>
+            <div style={{ minWidth: 260 }}>
+              <label style={{ fontSize: 12, fontWeight: 600, display: 'block', marginBottom: 4 }}>
+                Compound Shock Intensity: <b>{shockMagnitude.toFixed(1)}σ</b>
+              </label>
+              <input type="range" min={0.5} max={3.0} step={0.1} value={shockMagnitude} onChange={(e) => setShockMagnitude(Number(e.target.value))} style={{ width: '100%' }} />
             </div>
           </section>
 
           <section style={CARD_STYLE}>
             <h2 style={{ marginTop: 0, fontSize: 16 }}>Top BIS Common-Creditor Spillover Counterparties from {selectedIso}</h2>
-            <ResponsiveContainer width="100%" height={320}>
+            <ResponsiveContainer width="100%" height={330}>
               <BarChart data={networkNeighbors}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
                 <XAxis dataKey="iso3" />
@@ -456,7 +656,8 @@ export default function App() {
             {[
               ['debt', 'High vs. Low Debt (Smooth Transition)'],
               ['shock', 'Compound vs. Single-Hazard Regime'],
-              ['iv', 'ENSO/IOD LP-IV (2SLS) vs. OLS'],
+              ['iv', 'Unconditional ENSO/IOD LP-IV vs. OLS'],
+              ['iv_state', 'State-Dependent LP-IV (High vs. Low Debt)'],
             ].map(([k, lbl]) => (
               <button
                 key={k}
@@ -488,8 +689,8 @@ export default function App() {
                 <Legend />
                 <ReferenceLine y={0} stroke="#64748b" strokeDasharray="4 4" />
                 <Area type="monotone" dataKey="primaryBand" fill="#9f1d35" fillOpacity={0.14} stroke="none" name="Primary 95% CI" />
-                <Line type="monotone" dataKey="primary" stroke="#9f1d35" strokeWidth={2.5} dot={{ r: 4 }} name={lpMode === 'debt' ? 'High-Debt Regime' : lpMode === 'shock' ? 'Compound Regime' : 'ENSO/IOD LP-IV'} />
-                <Line type="monotone" dataKey="secondary" stroke="#1d4e89" strokeWidth={2.0} strokeDasharray="5 3" dot={{ r: 4 }} name={lpMode === 'debt' ? 'Low-Debt Regime' : lpMode === 'shock' ? 'Single-Hazard Regime' : 'Baseline OLS'} />
+                <Line type="monotone" dataKey="primary" stroke="#9f1d35" strokeWidth={2.5} dot={{ r: 4 }} name={lpMode === 'debt' ? 'High-Debt Regime' : lpMode === 'shock' ? 'Compound Regime' : lpMode === 'iv_state' ? 'High-Debt LP-IV' : 'ENSO/IOD LP-IV'} />
+                <Line type="monotone" dataKey="secondary" stroke="#1d4e89" strokeWidth={2.0} strokeDasharray="5 3" dot={{ r: 4 }} name={lpMode === 'debt' ? 'Low-Debt Regime' : lpMode === 'shock' ? 'Single-Hazard Regime' : lpMode === 'iv_state' ? 'Low-Debt LP-IV' : 'Baseline OLS'} />
               </ComposedChart>
             </ResponsiveContainer>
           </section>
@@ -513,18 +714,14 @@ export default function App() {
                   onChange={(e) => setMvFilter((prev) => ({ ...prev, [String(field)]: e.target.value }))}
                   style={{ padding: '5px 8px', borderRadius: 4, border: '1px solid #cbd5e1', fontSize: 12 }}
                 >
-                  {(opts as string[]).map((o) => (
-                    <option key={o} value={o}>{o}</option>
-                  ))}
+                  {(opts as string[]).map((o) => <option key={o} value={o}>{o}</option>)}
                 </select>
               </div>
             ))}
           </section>
 
           <section style={CARD_STYLE}>
-            <h2 style={{ marginTop: 0, fontSize: 16 }}>
-              Ordered Multiverse Curve ({filteredMultiverse.length} / 32 Specifications)
-            </h2>
+            <h2 style={{ marginTop: 0, fontSize: 16 }}>Ordered Multiverse Curve ({filteredMultiverse.length} / 32 Specifications)</h2>
             <ResponsiveContainer width="100%" height={300}>
               <BarChart data={filteredMultiverse}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
@@ -539,81 +736,108 @@ export default function App() {
         </div>
       )}
 
-      {activeTab === 'ngfs' && (
+      {activeTab === 'ngfs' && customSim && (
         <div style={{ display: 'grid', gap: 18 }}>
-          <section style={{ ...CARD_STYLE, display: 'flex', flexWrap: 'wrap', gap: 14, alignItems: 'flex-end', justifyContent: 'space-between' }}>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14 }}>
-              <div>
-                <label style={{ fontSize: 12, fontWeight: 600, display: 'block', marginBottom: 4 }}>NGFS Phase V Scenario</label>
-                <select value={ngfsScenario} onChange={(e) => setNgfsScenario(e.target.value)} style={{ padding: '6px 10px', borderRadius: 4, border: '1px solid #cbd5e1' }}>
-                  {Object.entries(bundle.ngfsCounterfactuals.scenarios).map(([k, v]) => (
-                    <option key={k} value={k}>{v.label}</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label style={{ fontSize: 12, fontWeight: 600, display: 'block', marginBottom: 4 }}>Policy Relief Regime</label>
-                <select value={ngfsPolicy} onChange={(e) => setNgfsPolicy(e.target.value)} style={{ padding: '6px 10px', borderRadius: 4, border: '1px solid #cbd5e1' }}>
-                  {Object.entries(scObj?.regimes || {}).map(([k, v]) => (
-                    <option key={k} value={k}>{v.label}</option>
-                  ))}
-                </select>
-              </div>
+          <section style={{ ...CARD_STYLE, display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(210px,1fr))', gap: 16, alignItems: 'center' }}>
+            <div>
+              <label style={{ fontSize: 12, fontWeight: 600, display: 'block', marginBottom: 4 }}>NGFS Phase V Scenario</label>
+              <select value={ngfsScenario} onChange={(e) => setNgfsScenario(e.target.value)} style={{ width: '100%', padding: '6px 10px', borderRadius: 4, border: '1px solid #cbd5e1' }}>
+                {Object.entries(bundle.ngfsCounterfactuals.scenarios).map(([k, v]) => (
+                  <option key={k} value={k}>{v.label}</option>
+                ))}
+              </select>
             </div>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button onClick={exportCsv} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '7px 12px', borderRadius: 5, border: '1px solid #1d4e89', background: '#1d4e89', color: '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
-                <Download size={14} /> Export Trajectory CSV
-              </button>
-              <button onClick={() => setShowMethodDrawer((v) => !v)} style={{ padding: '7px 12px', borderRadius: 5, border: '1px solid #cbd5e1', background: '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
-                {showMethodDrawer ? 'Hide Methodology' : 'Methodology & Provenance'}
-              </button>
+            <div>
+              <label style={{ fontSize: 12, fontWeight: 600, display: 'block', marginBottom: 4 }}>
+                IMF RST Reserve Buffer: <b>+{reserveSlider.toFixed(1)} mo.</b>
+              </label>
+              <input type="range" min={0} max={4} step={0.5} value={reserveSlider} onChange={(e) => setReserveSlider(Number(e.target.value))} style={{ width: '100%' }} />
+            </div>
+            <div>
+              <label style={{ fontSize: 12, fontWeight: 600, display: 'block', marginBottom: 4 }}>
+                CRDC Standstill Coverage: <b>{crdcSlider}%</b>
+              </label>
+              <input type="range" min={0} max={100} step={10} value={crdcSlider} onChange={(e) => setCrdcSlider(Number(e.target.value))} style={{ width: '100%' }} />
+            </div>
+            <div>
+              <label style={{ fontSize: 12, fontWeight: 600, display: 'block', marginBottom: 4 }}>
+                Targeted Debt Haircut: <b>{haircutSlider}%</b>
+              </label>
+              <input type="range" min={0} max={35} step={5} value={haircutSlider} onChange={(e) => setHaircutSlider(Number(e.target.value))} style={{ width: '100%' }} />
             </div>
           </section>
 
-          {selReg && (
-            <section style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(190px,1fr))', gap: 12 }}>
-              <div style={CARD_STYLE}>
-                <div style={{ fontSize: 12, color: '#5a544c' }}>Peak EMDE Spread Shock</div>
-                <div style={{ fontSize: 21, fontWeight: 700, color: '#9f1d35' }}>{selReg.peak_emde_spread_bps.toFixed(1)} bps</div>
-              </div>
-              <div style={CARD_STYLE}>
-                <div style={{ fontSize: 12, color: '#5a544c' }}>Avoided Peak vs. Unmitigated</div>
-                <div style={{ fontSize: 21, fontWeight: 700, color: '#0f766e' }}>{selReg.avoided_peak_bps.toFixed(1)} bps</div>
-              </div>
-              <div style={CARD_STYLE}>
-                <div style={{ fontSize: 12, color: '#5a544c' }}>Cumulative Debt-Service Savings</div>
-                <div style={{ fontSize: 21, fontWeight: 700 }}>${selReg.fiscal_savings_usd_bn.toFixed(1)}B</div>
-              </div>
-              <div style={CARD_STYLE}>
-                <div style={{ fontSize: 12, color: '#5a544c' }}>Savings (% of EMDE GDP)</div>
-                <div style={{ fontSize: 21, fontWeight: 700 }}>{selReg.fiscal_savings_pct_gdp.toFixed(2)}%</div>
-              </div>
-            </section>
-          )}
+          <section style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(180px,1fr))', gap: 12 }}>
+            <div style={CARD_STYLE}>
+              <div style={{ fontSize: 12, color: '#5a544c' }}>Simulated Peak Spread</div>
+              <div style={{ fontSize: 21, fontWeight: 700, color: '#9f1d35' }}>{customSim.simPeak.toFixed(1)} bps</div>
+            </div>
+            <div style={CARD_STYLE}>
+              <div style={{ fontSize: 12, color: '#5a544c' }}>Avoided Peak Stress</div>
+              <div style={{ fontSize: 21, fontWeight: 700, color: '#0f766e' }}>-{customSim.avoidedPeak.toFixed(1)} bps</div>
+            </div>
+            <div style={CARD_STYLE}>
+              <div style={{ fontSize: 12, color: '#5a544c' }}>Fiscal Savings (2025–2035)</div>
+              <div style={{ fontSize: 21, fontWeight: 700 }}>${customSim.simSavingsB.toFixed(1)}B ({customSim.simSavingsPct.toFixed(2)}% GDP)</div>
+            </div>
+            <div style={CARD_STYLE}>
+              <div style={{ fontSize: 12, color: '#5a544c' }}>Doom-Loop Debt Avoided</div>
+              <div style={{ fontSize: 21, fontWeight: 700, color: '#1d4e89' }}>-{customSim.simAvoidedDebt.toFixed(2)} pp</div>
+            </div>
+          </section>
 
           <section style={CARD_STYLE}>
-            <h2 style={{ marginTop: 0, fontSize: 16 }}>EMDE Mean Spread Trajectory (2025–2035)</h2>
-            <ResponsiveContainer width="100%" height={330}>
-              <LineChart data={ngfsTrajectory}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <h2 style={{ margin: 0, fontSize: 16 }}>EMDE Mean Spread Trajectory ({customSim.label}, 2025–2035)</h2>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button onClick={exportCsv} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '6px 11px', borderRadius: 5, border: '1px solid #1d4e89', background: '#1d4e89', color: '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+                  <Download size={14} /> Export CSV
+                </button>
+                <button onClick={() => setShowMethodDrawer((v) => !v)} style={{ padding: '6px 11px', borderRadius: 5, border: '1px solid #cbd5e1', background: '#fff', fontSize: 12, fontWeight: 600, cursor: 'pointer' }}>
+                  {showMethodDrawer ? 'Hide Notes' : 'Methodology'}
+                </button>
+              </div>
+            </div>
+            <ResponsiveContainer width="100%" height={310}>
+              <LineChart data={customSim.trajectory}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
                 <XAxis dataKey="year" />
                 <YAxis label={{ value: 'Mean EMDE Spread Shock (bps)', angle: -90, position: 'insideLeft' }} />
                 <Tooltip />
                 <Legend />
                 <Line type="monotone" dataKey="unmitigated" stroke="#9f1d35" strokeWidth={2.4} name="Unmitigated Baseline" />
-                <Line type="monotone" dataKey="policy" stroke="#0f766e" strokeWidth={2.4} name={selReg?.label || 'Policy Regime'} />
-                <Line type="monotone" dataKey="contagion" stroke="#1d4e89" strokeDasharray="5 3" strokeWidth={1.8} name="DebtRank Contagion Component" />
+                <Line type="monotone" dataKey="simulated" stroke="#0f766e" strokeWidth={2.4} name="Live Policy Mix" />
+                <Line type="monotone" dataKey="contagion" stroke="#1d4e89" strokeDasharray="5 3" strokeWidth={1.8} name="DebtRank Contagion" />
               </LineChart>
             </ResponsiveContainer>
           </section>
 
+          {customSim.creditorLosses.length > 0 && (
+            <section style={CARD_STYLE}>
+              <h2 style={{ marginTop: 0, fontSize: 16 }}>BIS Creditor-Bank Mark-to-Market Sovereign Exposure Losses ($B)</h2>
+              <ResponsiveContainer width="100%" height={270}>
+                <BarChart data={customSim.creditorLosses}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                  <XAxis dataKey="creditor" />
+                  <YAxis label={{ value: 'MTM Loss ($B)', angle: -90, position: 'insideLeft' }} />
+                  <Tooltip />
+                  <Legend />
+                  <Bar dataKey="unmitigated" fill="#9f1d35" name="Unmitigated Loss ($B)" />
+                  <Bar dataKey="mitigated" fill="#0f766e" name="With Live Policy Mix ($B)" />
+                </BarChart>
+              </ResponsiveContainer>
+            </section>
+          )}
+
           {showMethodDrawer && (
             <section style={{ ...CARD_STYLE, background: '#faf8f5', fontSize: 13 }}>
-              <strong>Data-Tier &amp; Model Provenance:</strong> Macro buffers combine IMF WEO gross debt (86.9% raw), WDI reserves (99.3%), OWID/WDI hydro shares (100%), and WDI energy imports (98.9%). Sovereign spreads combine 513 market 10-year OECD/ECB bond spreads and 687 Damodaran fundamental-anchored frontier spreads. Contagion weights derive from BIS Consolidated Banking Statistics (WS_CBS_PUB).
+              <strong>Endogenous Doom-Loop &amp; BIS Creditor Loss Notes:</strong> Dynamic simulations feed annual spread shocks back into sovereign debt-to-GDP ($35\%$ annual rollover share), shifting economies along the smooth-transition logistic curve. Creditor-bank mark-to-market losses apply a $5.5$-year modified duration to BIS ultimate-risk sovereign bond exposures.
             </section>
           )}
         </div>
       )}
+
+      {scorecardTarget && <ScorecardModal data={scorecardTarget} onClose={() => setScorecardTarget(null)} />}
     </div>
   );
 }

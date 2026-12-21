@@ -161,12 +161,28 @@ forvalues h = 0/4 {
     quietly test iv_enso_iod_drought
     local ar_p = r(p)
 
-    * 2SLS LP-IV
+    * 2SLS LP-IV (Unconditional Drought)
     quietly ivregress 2sls spread_h`h' (drought_z = iv_enso_iod_drought) transition_z network_spillover_z l_spread_chg l_debt l_reserves l_gdp_g i.iso_num, vce(cluster iso_num)
     local b_iv = _b[drought_z]
     local s_iv = _se[drought_z]
     local p_iv = 2 * normal(-abs(`b_iv'/`s_iv'))
     file write fiv "`h',lp_iv," %10.4f (`b_iv') "," %10.4f (`s_iv') "," %10.4f (`b_iv'-1.96*`s_iv') "," %10.4f (`b_iv'+1.96*`s_iv') "," %10.6f (`p_iv') "," %10.3f (`fs_f') "," %10.6f (`ar_p') "," %8.0f (e(N)) _n
+
+    * State-Dependent 2SLS LP-IV (High- vs Low-Debt Regimes)
+    gen double _dr_hi = debt_weight_smooth * drought_z
+    gen double _dr_lo = (1.0 - debt_weight_smooth) * drought_z
+    gen double _iv_hi = debt_weight_smooth * iv_enso_iod_drought
+    gen double _iv_lo = (1.0 - debt_weight_smooth) * iv_enso_iod_drought
+    quietly ivregress 2sls spread_h`h' (_dr_hi _dr_lo = _iv_hi _iv_lo) transition_z network_spillover_z l_spread_chg l_debt l_reserves l_gdp_g i.iso_num, vce(cluster iso_num)
+    local bhi = _b[_dr_hi]
+    local shi = _se[_dr_hi]
+    local phi = 2 * normal(-abs(`bhi'/`shi'))
+    local blo = _b[_dr_lo]
+    local slo = _se[_dr_lo]
+    local plo = 2 * normal(-abs(`blo'/`slo'))
+    file write fiv "`h',lp_iv_high_debt," %10.4f (`bhi') "," %10.4f (`shi') "," %10.4f (`bhi'-1.96*`shi') "," %10.4f (`bhi'+1.96*`shi') "," %10.6f (`phi') "," %10.3f (`fs_f') "," %10.6f (`ar_p') "," %8.0f (e(N)) _n
+    file write fiv "`h',lp_iv_low_debt,"  %10.4f (`blo') "," %10.4f (`slo') "," %10.4f (`blo'-1.96*`slo') "," %10.4f (`blo'+1.96*`slo') "," %10.6f (`plo') "," %10.3f (`fs_f') "," %10.6f (`ar_p') "," %8.0f (e(N)) _n
+    drop _dr_hi _dr_lo _iv_hi _iv_lo
 }
 
 * Placebo pre-trend tests at h = -1 and h = -2
@@ -179,6 +195,20 @@ foreach lead in 1 2 {
     file write fiv "`hneg',placebo_rf," %10.4f (`b_pl') "," %10.4f (`s_pl') "," %10.4f (`b_pl'-1.96*`s_pl') "," %10.4f (`b_pl'+1.96*`s_pl') "," %10.6f (`p_pl') ",.,.," %8.0f (e(N)) _n
 }
 file close fiv
+
+* 2b. Tier-1 Pure Market 10Y Bond Spread Validation (Subsample Check, h = 0..4)
+file open ft1 using "output/tables/stata_tier1_validation.csv", write replace
+file write ft1 "horizon,beta_high_debt,se_high_debt,p_high_debt,beta_low_debt,se_low_debt,n_obs" _n
+forvalues h = 0/4 {
+    quietly regress spread_h`h' stress_high_debt stress_low_debt network_spillover_z l_spread_chg l_debt l_reserves l_gdp_g i.iso_num if spread_source_tier == "tier1_market_10y", vce(cluster iso_num)
+    local bh1 = _b[stress_high_debt]
+    local sh1 = _se[stress_high_debt]
+    local ph1 = 2 * ttail(e(df_r), abs(`bh1'/`sh1'))
+    local bl1 = _b[stress_low_debt]
+    local sl1 = _se[stress_low_debt]
+    file write ft1 "`h'," %10.4f (`bh1') "," %10.4f (`sh1') "," %10.6f (`ph1') "," %10.4f (`bl1') "," %10.4f (`sl1') "," %8.0f (e(N)) _n
+}
+file close ft1
 
 * 3. 32-Specification Multiverse at h = 2 Years (2^5 = 32 Grid)
 file open fmv using "output/tables/stata_multiverse_32.csv", write replace

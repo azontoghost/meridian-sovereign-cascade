@@ -66,10 +66,13 @@ def test_nonlinear_lp_iv_and_multiverse_32() -> None:
     assert (lp["ci_lower"] < lp["beta"]).all() and (lp["beta"] < lp["ci_upper"]).all()
 
     iv = pd.read_csv(ROOT / "output" / "tables" / "stata_lp_iv.csv", na_values=["."])
-    assert len(iv) == 12  # 5 OLS + 5 LP-IV + 2 placebo leads
+    assert len(iv) == 22  # 5 OLS + 5 LP-IV + 5 LP-IV high + 5 LP-IV low + 2 placebo leads
     lp_iv_rows = iv[iv["estimator"] == "lp_iv"]
     assert (lp_iv_rows["first_stage_f"] > 5.0).all()
     assert not lp_iv_rows[["beta", "se", "ar_p_value"]].isna().any().any()
+
+    t1 = pd.read_csv(ROOT / "output" / "tables" / "stata_tier1_validation.csv")
+    assert len(t1) == 5
 
     mv = pd.read_csv(ROOT / "output" / "tables" / "stata_multiverse_32.csv")
     assert len(mv) == 32
@@ -86,7 +89,9 @@ def test_ngfs_counterfactual_dominance() -> None:
         for pol in ("imf_rst_buffer", "crdc_standstill", "targeted_debt_relief"):
             assert regs[pol]["peak_emde_spread_bps"] <= unmit_peak
             assert regs[pol]["avoided_peak_bps"] >= 0.0
+            assert regs[pol].get("avoided_debt_pp", 0.0) >= 0.0
             assert np.isfinite(regs[pol]["fiscal_savings_usd_bn"])
+    assert (ROOT / "data" / "bis_creditor_exposures.parquet").exists()
 
 
 def test_artifacts_latex_timestamps_and_bundle_hygiene() -> None:
@@ -95,7 +100,7 @@ def test_artifacts_latex_timestamps_and_bundle_hygiene() -> None:
     assert not ts.endswith("+00:00Z")
     assert re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}", ts)
 
-    for tex_name in ("tab_sovereign_main.tex", "tab_lp_iv.tex", "tab_ngfs_counterfactuals.tex"):
+    for tex_name in ("tab_sovereign_main.tex", "tab_lp_iv.tex", "tab_ngfs_counterfactuals.tex", "tab_creditor_losses.tex"):
         tex_txt = (ROOT / "output" / "tables" / tex_name).read_text(encoding="utf-8")
         assert "($)" not in tex_txt
         assert "(^+" not in tex_txt

@@ -504,6 +504,78 @@ def build_bis_creditor_weights(start_year: int, end_year: int, mode: str) -> tup
     return out_df, status
 
 
+def build_bis_creditor_exposures(mode: str) -> pd.DataFrame:
+    """Extract latest Q4 bilateral foreign claims ($M) of major BIS creditor banking systems on the 40 sovereigns."""
+    out_path = DATA_DIR / "bis_creditor_exposures.parquet"
+    if out_path.exists() and mode != "live":
+        return pd.read_parquet(out_path)
+
+    zip_path = RAW_DIR / "bis_cbs_bulk.zip"
+    if not zip_path.exists():
+        return pd.DataFrame(columns=["creditor_iso2", "creditor_name", "iso3", "year", "claims_usd_mn"])
+
+    creditor_names = {
+        "US": "United States", "GB": "United Kingdom", "ES": "Spain", "FR": "France",
+        "DE": "Germany", "JP": "Japan", "CH": "Switzerland", "IT": "Italy",
+        "NL": "Netherlands", "CA": "Canada", "AU": "Australia", "BE": "Belgium",
+        "AT": "Austria", "SE": "Sweden",
+    }
+    iso2_to_iso3 = {s["iso2"]: s["iso3"] for s in SOVEREIGN_REGISTRY}
+    latest_claims: dict[tuple[str, str], tuple[int, float]] = {}
+
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        csv_name = next(nm for nm in zf.namelist() if nm.endswith(".csv"))
+        with zf.open(csv_name) as f:
+            hcols = pd.read_csv(f, nrows=0).columns.tolist()
+        rep_col = next(c for c in hcols if c.startswith("L_REP_CTY"))
+        cp_col = next(c for c in hcols if c.startswith("L_CP_COUNTRY"))
+        meas_col = next(c for c in hcols if c.startswith("L_MEASURE"))
+        basis_col = next(c for c in hcols if c.startswith("CBS_BASIS"))
+        pos_col = next(c for c in hcols if c.startswith("L_POSITION"))
+        sec_col = next(c for c in hcols if c.startswith("L_CP_SECTOR"))
+        tp_col = next(c for c in hcols if c.startswith("TIME_PERIOD"))
+        val_col = next(c for c in hcols if c.startswith("OBS_VALUE"))
+        use_cols = [rep_col, cp_col, meas_col, basis_col, pos_col, sec_col, tp_col, val_col]
+
+        with zf.open(csv_name) as f:
+            for chunk in pd.read_csv(f, usecols=use_cols, chunksize=100000, low_memory=False):
+                chunk["_cp"] = chunk[cp_col].astype(str).str.split(":").str[0].str.strip()
+                chunk["_rep"] = chunk[rep_col].astype(str).str.split(":").str[0].str.strip()
+                chunk = chunk[chunk["_cp"].isin(iso2_to_iso3.keys()) & chunk["_rep"].isin(creditor_names.keys())]
+                if chunk.empty:
+                    continue
+                chunk["_tp"] = chunk[tp_col].astype(str)
+                chunk = chunk[chunk["_tp"].isin(["2023-Q4", "2024-Q4"])]
+                if chunk.empty:
+                    continue
+                chunk["_meas"] = chunk[meas_col].astype(str).str.split(":").str[0].str.strip()
+                chunk["_pos"] = chunk[pos_col].astype(str).str.split(":").str[0].str.strip()
+                chunk["_sec"] = chunk[sec_col].astype(str).str.split(":").str[0].str.strip()
+                chunk["_basis"] = chunk[basis_col].astype(str).str.split(":").str[0].str.strip()
+                chunk = chunk[
+                    (chunk["_meas"] == "S") & (chunk["_pos"].isin(["C", "F"]))
+                    & (chunk["_sec"] == "A") & (chunk["_basis"] == "U")
+                ]
+                if chunk.empty:
+                    continue
+                chunk["_yr"] = chunk["_tp"].str.slice(0, 4).astype(int)
+                chunk["_val"] = pd.to_numeric(chunk[val_col], errors="coerce")
+                chunk = chunk[chunk["_val"] > 0]
+                for rep, cp, yr, val in zip(chunk["_rep"], chunk["_cp"], chunk["_yr"], chunk["_val"]):
+                    key = (str(rep), iso2_to_iso3[str(cp)])
+                    prev = latest_claims.get(key)
+                    if prev is None or int(yr) > prev[0] or (int(yr) == prev[0] and float(val) > prev[1]):
+                        latest_claims[key] = (int(yr), float(val))
+
+    recs = [
+        {"creditor_iso2": rep, "creditor_name": creditor_names[rep], "iso3": iso3, "year": yr, "claims_usd_mn": round(val, 2)}
+        for (rep, iso3), (yr, val) in sorted(latest_claims.items())
+    ]
+    exp_df = pd.DataFrame(recs)
+    exp_df.to_parquet(out_path, index=False)
+    return exp_df
+
+
 def interpolate_country_series(series: pd.Series, min_clip: float, max_clip: float, default_val: float) -> pd.Series:
     s = series.astype(float).interpolate(method="linear", limit_direction="both")
     if s.isna().all():
@@ -538,6 +610,7 @@ def main() -> None:
     damodaran_map, damodaran_status = fetch_damodaran_spreads(country_names, args.mode)
     pink_df, pink_status = fetch_pink_sheet_prices(start_year, end_year, args.mode)
     bis_df, bis_status = build_bis_creditor_weights(start_year, end_year, args.mode)
+    bis_exp_df = build_bis_creditor_exposures(args.mode)
 
     # Optional user-supplied proprietary EMBI/CDS CSV hook
     custom_spreads: dict[tuple[str, int], float] = {}
