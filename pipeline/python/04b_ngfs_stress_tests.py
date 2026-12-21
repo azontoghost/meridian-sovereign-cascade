@@ -320,7 +320,7 @@ def main() -> None:
         r"\label{tab:creditor_losses}",
         r"\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}lrrrr}",
         r"\toprule",
-        r"BIS Creditor Banking System & Claims (\$B) & Unmitigated Loss (\$B) & With Relief + CRDC (\$B) & Loss Avoided (\$B) \\",
+        r"BIS Creditor System & Claims (\$B) & Unmitigated (\$B) & Relief + CRDC (\$B) & Avoided (\$B) \\",
         r"\midrule",
     ]
     for c_iso, urow in sorted(unmit_cred.items(), key=lambda kv: -kv[1]["mtm_loss_usd_bn"])[:8]:
