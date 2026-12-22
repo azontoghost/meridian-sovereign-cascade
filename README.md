@@ -1,4 +1,4 @@
-# Meridian Sovereign Cascade (Model #2)
+# Meridian Sovereign Cascade
 
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25467419.svg)](https://doi.org/10.5281/zenodo.25467419)
 [![Live Workbench](https://img.shields.io/badge/Interactive_Workbench-GitHub_Pages-9f1d35)](https://azontoghost.github.io/meridian-sovereign-cascade/)
