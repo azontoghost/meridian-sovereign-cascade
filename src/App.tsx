@@ -442,7 +442,7 @@ export default function App() {
               Compound Physical–Transition Climate Shocks &amp; Cascading Sovereign Debt Stress
             </h1>
             <div style={{ fontSize: 13, color: '#4a4640' }}>
-              Samuel Asumadu Sarkodie · Independent Researcher ·{' '}
+              Samuel Asumadu Sarkodie · El99Link Research and Technologies LTD, Kumasi, Ghana ·{' '}
               <a href="mailto:asumadusarkodiesamuel@yahoo.com" style={{ color: '#1d4e89' }}>asumadusarkodiesamuel@yahoo.com</a> ·{' '}
               <a href="https://orcid.org/0000-0001-5035-5983" target="_blank" rel="noreferrer" style={{ color: '#1d4e89' }}>
                 ORCID 0000-0001-5035-5983

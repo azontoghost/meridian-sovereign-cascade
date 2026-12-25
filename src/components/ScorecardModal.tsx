@@ -86,7 +86,7 @@ export default function ScorecardModal({ data, onClose }: Props) {
     ctx.fillStyle = '#475569';
     ctx.font = '18px system-ui, sans-serif';
     ctx.fillText(
-      'Samuel Asumadu Sarkodie · Independent Researcher · ORCID 0000-0001-5035-5983',
+      'Samuel Asumadu Sarkodie · El99Link Research and Technologies LTD, Kumasi, Ghana · ORCID 0000-0001-5035-5983',
       54,
       576,
     );
